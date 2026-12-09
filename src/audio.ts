@@ -1,5 +1,5 @@
 import type { Config, SoundAction } from './config.ts';
-import { scheduleSound, shouldPlaySound } from './sound-design.ts';
+import { decodeSoundSource, scheduleSound, shouldPlaySound } from './sound-design.ts';
 import type { SoundPlayback } from './sound-design.ts';
 
 export class SoundEngine {
@@ -50,9 +50,7 @@ export class SoundEngine {
     if (!this.context) throw new Error('Enable audio before loading a sound.');
     const context = this.context;
     const load = (async () => {
-      const response = await fetch(source);
-      const result = await context.decodeAudioData(await response.arrayBuffer());
-      if (result.duration > 10) throw new Error('Use sound effects of 10 seconds or less.');
+      const result = await decodeSoundSource(context, source);
       this.buffers.set(source, result);
       return result;
     })();
