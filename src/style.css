@@ -202,6 +202,27 @@ input.switch:checked::before { transform: translateX(12px); }
 .video-note { background: #f9f6fc; border-radius: 8px; padding: 10px 13px; }
 .video-status, #video-render-status { font-size: 12px; line-height: 1.8; color: #806395; }
 .video-error { margin-top: 10px; border: 1px solid #e7adba; background: #fff5f7; border-radius: 8px; padding: 11px; font-size: 12px; line-height: 1.7; color: #a05266; }
+.automation-entry { display: flex; justify-content: flex-end; margin: -12px 0 16px; }
+.automation-panel { margin-bottom: 24px; padding: 24px; border: 1px solid var(--border); border-radius: 14px; background: #fff; font-size: 12px; line-height: 1.7; }
+.automation-panel h2 { margin: 0 0 8px; font-size: 20px; }
+.automation-panel h3 { margin: 12px 0 6px; font-size: 13px; }
+.automation-panel p { color: #746781; }
+.automation-panel details { margin: 14px 0; }
+.automation-panel summary { cursor: pointer; font-weight: 600; }
+.automation-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 20px; }
+.automation-grid > * { min-width: 0; }
+.automation-panel label { display: block; margin: 10px 0 5px; font-weight: 600; }
+.automation-panel .video-check { display: flex; }
+.automation-panel textarea, .automation-panel select, .automation-panel input[type="file"] { display: block; width: 100%; max-width: 100%; border: 1px solid #ded5ea; border-radius: 8px; padding: 10px; font: inherit; background: #faf8fd; color: inherit; }
+.automation-panel textarea { resize: vertical; font-family: ui-monospace, monospace; }
+.automation-panel pre { max-height: 360px; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; padding: 12px; border-radius: 8px; background: #f5f2fa; font-size: 11px; }
+.automation-panel [role="alert"] { border: 1px solid #e7adba; background: #fff5f7; color: #a05266; }
+.automation-panel a { text-decoration: none; }
+.automation-panel[hidden], .automation-panel [hidden] { display: none !important; }
+@media (max-width: 700px) {
+  .automation-grid { grid-template-columns: 1fr; }
+  .automation-panel { padding: 16px; }
+}
 .video-actions { display: flex; flex-wrap: wrap; gap: 8px; margin-top: 15px; }
 .video-actions a { text-decoration: none; }
 #video-render-progress { display: block; width: 100%; height: 8px; accent-color: var(--purple); margin-top: 10px; }

@@ -4,8 +4,11 @@ import type { Config, SoundAction, SoundPreset } from './config.ts';
 import { Simulation, STEP_MS } from './physics.ts';
 import { loadImages, Renderer } from './renderer.ts';
 import { SoundEngine } from './audio.ts';
-import { RunRecorder } from './recording.ts';
+import { MAX_RUN_BYTES, MAX_RUN_EVENTS, readRunFile, RunRecorder, serializeRun } from './recording.ts';
 import type { RecordedRun } from './recording.ts';
+import { AgentController, COMMAND_GUIDE, CommandError, patchConfig } from './agent.ts';
+import type { CommandResult, ReadCommand, WriteCommand } from './agent.ts';
+import { decodeSoundSource } from './sound-design.ts';
 
 const icons: Record<string, string> = {
   flask: '<path d="M9 3h6m-5 0v6l-6 10a2 2 0 0 0 2 3h12a2 2 0 0 0 2-3L14 9V3M7 15h10"/><path d="M10 18h.01M14 19h.01"/>',
@@ -61,6 +64,36 @@ app.innerHTML = `
       <div><div class="eyebrow"><span></span> YOUR LITTLE PHYSICS PLAYGROUND</div><h1>Let good things <em>drop.</em></h1><p>Drop, bounce, and watch something new take shape.</p></div>
       <div class="intro-note">${icon('spark')} A small experiment in happy collisions</div>
     </section>
+    <div class="automation-entry"><button class="button outline" id="automation-toggle" aria-expanded="false" aria-controls="automation-panel">Automation</button></div>
+    <section id="automation-panel" class="automation-panel" aria-labelledby="automation-title" hidden>
+      <h2 id="automation-title">Browser automation</h2>
+      <p>Use visible controls or JSON commands. No backend or AI key is required. This browser has its own settings and files. Keep this tab active during capture; a hidden tab or paused simulation does not advance recording.</p>
+      <details><summary>Command guide and limits</summary><pre id="agent-guide"></pre></details>
+      <div class="automation-grid">
+        <form id="agent-form">
+          <label for="agent-command">JSON command</label>
+          <textarea id="agent-command" rows="8" spellcheck="false">{"op":"get_capabilities"}</textarea>
+          <div class="video-actions"><button class="button primary" type="submit">Execute command</button><button class="button outline" id="agent-refresh" type="button">Read state</button></div>
+          <p>Mutations require a new <code>id</code> and the current <code>expectedRevision</code>. Level-definition changes require <code>confirmReset:true</code>. Reuse the same ID only to retry the same request.</p>
+          <h3>Command response</h3><pre id="agent-response" role="status" aria-label="Command response">No command submitted.</pre>
+        </form>
+        <div><h3>Current state</h3><pre id="agent-state" aria-label="Simulation state"></pre></div>
+      </div>
+      <details><summary>Assets and portable recordings</summary>
+        <p>Choose an actual file available in this browser. No local paths or remote URLs. Images/audio: 2 MiB per file; audio: 10 seconds. Ask for browser takeover if your agent cannot transfer files.</p>
+        <div class="automation-grid">
+          <div><label for="agent-asset-target">Upload target</label><select id="agent-asset-target"></select>
+            <label class="video-check"><input id="agent-confirm-reset" type="checkbox"/>Allow item-definition changes to reset the flask</label>
+            <label for="agent-asset-file">Upload sprite or sound</label><input id="agent-asset-file" type="file" accept="image/png,image/jpeg,image/webp,image/gif,image/svg+xml,audio/*"/>
+          </div>
+          <div><label for="agent-run-file">Import captured run (JSON, up to 100 MiB)</label><input id="agent-run-file" type="file" accept=".json,application/json"/>
+            <p>A captured run includes the original poses, assets, and sounds. Importing it replaces the previous take, not the live flask or setup.</p>
+          </div>
+        </div>
+      </details>
+      <div class="video-actions"><button id="agent-prepare-run" class="button outline" type="button">Prepare captured-run download</button><a id="agent-download-run" class="button primary" hidden>Download captured run</a><a id="agent-download-video" class="button primary" hidden>Download video</a></div>
+      <p id="agent-export-help">If media codecs are blocked, download the captured run, open this site in a supported normal browser, import the run, and render there. Downloads are local to this browser, not public links.</p>
+    </section>
     <div class="workspace">
       <section class="playground" aria-label="Drop simulator">
         <div class="metrics">
@@ -94,6 +127,7 @@ app.innerHTML = `
   </main>
   <div id="notice" class="notice" role="status" hidden><span id="notice-text"></span><button class="icon-button" id="dismiss" aria-label="Dismiss notification">${icon('close')}</button></div>
   <input type="file" id="config-file" accept="application/json,.json" hidden />
+  <input type="file" id="run-file" accept="application/json,.json" aria-label="Import captured run" hidden />
   <dialog id="video-dialog" aria-labelledby="video-title"></dialog>
   <dialog id="help-dialog"><div class="dialog-heading"><span class="brand-mark">${icon('flask')}</span><h2>A little guide to Drop Lab</h2></div><p>Items fall automatically into the flask. Two touching items of the same level merge into the next one. The final level stays in the flask. Higher levels bounce less; their weight increase is configurable.</p><p>Use <strong>World</strong> to set the pace, gravity, weight multiplier per level, separate wall/item bounciness, colors, and merge visuals. Use <strong>Items</strong> to build your own evolution chain with image uploads. Use <strong>Sounds</strong> for separate drop, wall, item, merge, and full-flask effects. Merge lo-fi depth makes higher-level merge cues lower, slower, and bassier.</p><p>The physics shape is always a circle. Images keep their aspect ratio and are never smaller than that circle. Transparent padding in an uploaded image is part of its bounds; crop it or increase the sprite size to fit your artwork. Physics outlines help you check the fit.</p><p>Choose <strong>Save video</strong>, configure the aspect ratio, duration, audio, and optional overlays, then <strong>Start recording</strong>. After capture, render and download your video. Controls are never included; all overlays are off by default. Takes stay in memory until refresh, so download your finished video. Use a normal Chrome or Edge window if an embedded browser blocks media codecs.</p><p>Dropping waits when the neck is blocked; the physics keeps running. Changing item definitions clears the flask. Settings save locally; <strong>Export setup</strong> includes uploaded images and sounds, but not the current flask.</p><p class="dialog-tip"><kbd>space</kbd> pause / resume <span> &nbsp; </span><kbd>R</kbd> reset flask</p><form method="dialog"><button class="button primary">Got it. Let's drop.</button></form></dialog>
 `;
@@ -112,6 +146,21 @@ let recordedRun: RecordedRun | undefined;
 let videoRender: AbortController | undefined;
 let lastVideo: { url: string; name: string } | undefined;
 let videoError = '';
+let revision = 0;
+let automationMode = new URLSearchParams(location.search).get('agent') === '1';
+let agent: AgentController;
+let lastRunFile: { url: string; name: string } | undefined;
+interface Job {
+  id: string;
+  kind: 'capture' | 'render';
+  state: 'recording' | 'paused' | 'waiting' | 'preparing' | 'rendering' | 'completed' | 'failed' | 'cancelled';
+  progress: number;
+  phase: string;
+  error?: { code: string; message: string };
+}
+let captureJob: Job | undefined;
+let renderJob: Job | undefined;
+const sessionId = crypto.randomUUID();
 
 function notify(message: string, error = false) {
   const notice = element('#notice');
@@ -223,16 +272,21 @@ function updateSaveStatus() {
   element('#save-status').innerHTML = saved ? `${icon('check')} Settings saved in this browser` : `${icon('info')} Not saved. Export to keep your setup.`;
 }
 
-async function commit(next: Config, message?: string, expectedConfig = config) {
-  if (recording || videoRender) throw new Error('Finish recording or rendering before changing the setup.');
-  if (config !== expectedConfig) throw new Error('Settings changed while the asset was loading. Please retry your upload or import.');
-  if (busy) throw new Error('An asset is still loading. Please try again in a moment.');
-  const validated = validateConfig(next);
-  const changedLevels = validated.levels.length !== config.levels.length || validated.levels.some((level, i) => {
+function changesLevels(next: Config) {
+  return next.levels.length !== config.levels.length || next.levels.some((level, i) => {
     const previous = config.levels[i];
     return !previous || level.id !== previous.id || level.name !== previous.name || level.image !== previous.image ||
       level.radius !== previous.radius || level.spriteScale !== previous.spriteScale || level.color !== previous.color;
   });
+}
+
+async function commit(next: Config, message?: string, expectedConfig = config) {
+  if (recording || videoRender) throw new CommandError('BUSY', 'Finish recording or rendering before changing the setup.');
+  if (config !== expectedConfig) throw new CommandError('STALE_REVISION', 'Settings changed while the asset was loading. Please retry your upload or import.');
+  if (busy) throw new CommandError('BUSY', 'An asset is still loading. Please try again in a moment.');
+  const validated = validateConfig(next);
+  const changedLevels = changesLevels(validated);
+  const changedVideo = JSON.stringify(validated.video) !== JSON.stringify(config.video);
   busy = true;
   element('#panel').setAttribute('aria-busy', 'true');
   try {
@@ -243,6 +297,8 @@ async function commit(next: Config, message?: string, expectedConfig = config) {
       renderer.setImages(images!);
     }
     config = validated;
+    revision++;
+    if (changedVideo) { clearRenderedVideo(); renderJob = undefined; }
     simulation.updateConfig(config);
     audio.updateConfig(config);
     saved = true;
@@ -256,6 +312,8 @@ async function commit(next: Config, message?: string, expectedConfig = config) {
     renderChain();
     updateSaveStatus();
     refreshControls();
+    refreshAssetTargets();
+    refreshAutomation();
     if (saved && (message || changedLevels)) notify(message ?? 'Collection updated. A fresh flask is ready.');
   } finally {
     busy = false;
@@ -398,14 +456,41 @@ function reset() {
 
 function pause() {
   if (videoRender) return;
-  simulation.running = !simulation.running;
+  setRunning(!simulation.running);
+}
+
+function setRunning(running: boolean) {
+  if (videoRender) throw new CommandError('BUSY', 'Wait for rendering to finish.');
+  simulation.running = running;
   if (!simulation.running) audio.stop();
   refreshControls();
+  refreshAutomation();
+}
+
+function dropOne() {
+  if (!simulation.running) throw new CommandError('PAUSED', 'Resume the simulation before adding another drop.');
+  if (!simulation.drop()) throw new CommandError('NECK_BLOCKED', 'The neck needs room. No item was dropped.');
+}
+
+function ensureAvailable(allowRecording = false) {
+  if (busy || videoRender || (recording && !allowRecording)) throw new CommandError('BUSY', 'Finish the current recording, render, or asset operation first.');
 }
 
 function clearRenderedVideo() {
   if (lastVideo) URL.revokeObjectURL(lastVideo.url);
   lastVideo = undefined;
+}
+
+function clearRunFile() {
+  if (lastRunFile) URL.revokeObjectURL(lastRunFile.url);
+  lastRunFile = undefined;
+}
+
+function prepareRunDownload() {
+  if (!recordedRun || recording) throw new CommandError('NO_RECORDING', 'Finish or import a captured run first.');
+  if (!lastRunFile) lastRunFile = { url: URL.createObjectURL(serializeRun(recordedRun)), name: 'drop-lab-take.json' };
+  refreshAutomation();
+  return { name: lastRunFile.name, selector: '#agent-download-run', browserLocal: true };
 }
 
 function renderVideoDialog() {
@@ -451,7 +536,10 @@ function renderVideoDialog() {
       <button class="button primary" data-render-video ${!recordedRun || locked ? 'disabled' : ''}>${icon('spark')} Render video</button>
       ${videoRender ? '<button class="button outline" data-render-cancel>Cancel render</button>' : ''}
       ${lastVideo ? `<a class="button primary" id="download-video" href="${lastVideo.url}" download="${lastVideo.name}">${icon('down')}Download video</a>` : ''}
+      <button class="button outline" data-run-import ${locked || busy ? 'disabled' : ''}>Import captured run</button>
+      <button class="button outline" data-run-export ${!recordedRun || locked ? 'disabled' : ''}>${lastRunFile ? 'Download captured run' : 'Export captured run'}</button>
     </div>
+    <p>Captured-run JSON includes the exact motion and assets, not just the setup. Import it in another browser to render there if media codecs are unavailable here. Import replaces the take, not the live flask.</p>
     ${lastVideo ? `<video class="rendered-video" controls src="${lastVideo.url}" aria-label="Rendered video preview"></video><p id="video-playback-status" role="status"></p>` : ''}
     <p class="video-legal">Rendered on this device with Remotion. No sprites or audio are uploaded. Remotion sends licensing telemetry (origin and render status). <a href="https://www.remotion.dev/docs/license" target="_blank" rel="noopener noreferrer">License terms</a> apply.</p>`;
   if (focusedId) document.getElementById(focusedId)?.focus({ preventScroll: true });
@@ -469,42 +557,77 @@ async function updateVideoPreview() {
   preview.destroy();
 }
 
+function startRecording() {
+  ensureAvailable();
+  clearRenderedVideo();
+  clearRunFile();
+  videoError = '';
+  recordedRun = undefined;
+  renderJob = undefined;
+  recording = new RunRecorder(simulation, config.video.duration, renderer.recentEffects());
+  captureJob = { id: crypto.randomUUID(), kind: 'capture', state: 'recording', progress: 0, phase: 'Capturing simulation time' };
+  simulation.running = true;
+  refreshControls();
+  refreshAutomation();
+  return { ...captureJob };
+}
+
 function finishRecording() {
   if (!recording) return;
-  if (recording.seconds < 0.5) { notify('Record at least half a second before stopping.'); return; }
+  if (recording.seconds < 0.5) throw new CommandError('RECORDING_TOO_SHORT', 'Record at least half a second before stopping.');
   recordedRun = recording.finish();
   recording = undefined;
+  if (captureJob) { captureJob.state = 'completed'; captureJob.progress = 1; captureJob.phase = 'Captured run ready'; }
   element('#video').innerHTML = `${icon('video')}<span>Save video</span>`;
   refreshControls();
   renderVideoDialog();
   const dialog = element<HTMLDialogElement>('#video-dialog');
-  if (!dialog.open) dialog.showModal();
+  if (!automationMode && !dialog.open) dialog.showModal();
+  refreshAutomation();
   notify('Recording ready. Choose your framing and render the video.');
 }
 
 async function renderRecordedVideo() {
+  ensureAvailable();
   if (!recordedRun || recording || videoRender) throw new Error('Finish a recording before rendering it.');
   const wasRunning = simulation.running;
   const controller = new AbortController();
   videoError = '';
   videoRender = controller;
+  const job: Job = { id: crypto.randomUUID(), kind: 'render', state: 'preparing', progress: 0, phase: 'Loading renderer' };
+  renderJob = job;
   simulation.running = false;
   audio.stop();
   refreshControls();
   renderVideoDialog();
+  refreshAutomation();
   try {
     const { exportVideo } = await import('./video.tsx');
     const blob = await exportVideo(recordedRun, config.video, controller.signal, (progress, phase) => {
+      job.state = phase === 'Rendering video' ? 'rendering' : 'preparing';
+      job.progress = progress;
+      job.phase = phase;
       element('#video-render-status').textContent = `${phase} · ${Math.round(progress * 100)}%`;
       element<HTMLProgressElement>('#video-render-progress').value = progress;
     });
     clearRenderedVideo();
     const size = videoDimensions(config.video);
     lastVideo = { url: URL.createObjectURL(blob), name: `drop-lab-${size.width}x${size.height}.${config.video.format}` };
+    job.state = 'completed';
+    job.progress = 1;
+    job.phase = 'Video download ready';
     notify('Video ready. Use Download video to save it.');
   } catch (error) {
-    if (controller.signal.aborted) notify('Rendering cancelled. Your recording is still available.');
+    if (controller.signal.aborted) {
+      job.state = 'cancelled';
+      job.phase = 'Cancelled; captured run retained';
+      notify('Rendering cancelled. Your recording is still available.');
+    }
     else {
+      const message = error instanceof Error ? error.message : String(error);
+      job.state = 'failed';
+      job.phase = 'Failed; export the captured run to render in another browser';
+      job.error = { code: /codec|cannot export|not supported/i.test(message) ? 'UNSUPPORTED_CODEC' : 'RENDER_FAILED', message };
       videoError = `${error instanceof Error ? error.message : String(error)} Your recording is retained. Embedded browsers may disable media codecs; use a normal Chrome or Edge window for exports with audio, or turn off video audio for a silent export.`;
       report(error);
     }
@@ -513,6 +636,7 @@ async function renderRecordedVideo() {
     simulation.running = wasRunning;
     refreshControls();
     renderVideoDialog();
+    refreshAutomation();
   }
 }
 
@@ -559,19 +683,24 @@ function wireVideoEvents() {
     if (!button) return;
     if (button.hasAttribute('data-video-close')) element<HTMLDialogElement>('#video-dialog').close();
     if (button.hasAttribute('data-record-start')) {
-      if (busy) { notify('Wait for the current asset to finish loading.'); return; }
-      clearRenderedVideo();
-      videoError = '';
-      recordedRun = undefined;
-      recording = new RunRecorder(simulation, config.video.duration, renderer.recentEffects());
-      simulation.running = true;
-      refreshControls();
+      try { startRecording(); }
+      catch (error) { videoError = error instanceof Error ? error.message : String(error); renderVideoDialog(); return; }
       element<HTMLDialogElement>('#video-dialog').close();
       notify('Recording started. Manual drops are included; setup changes are locked until recording finishes.');
     }
-    if (button.hasAttribute('data-record-stop')) finishRecording();
+    if (button.hasAttribute('data-record-stop')) {
+      try { finishRecording(); }
+      catch (error) { videoError = error instanceof Error ? error.message : String(error); renderVideoDialog(); }
+    }
     if (button.hasAttribute('data-render-video')) void renderRecordedVideo().catch(report);
     if (button.hasAttribute('data-render-cancel')) videoRender?.abort();
+    if (button.hasAttribute('data-run-import')) element<HTMLInputElement>('#run-file').click();
+    if (button.hasAttribute('data-run-export')) {
+      try {
+        prepareRunDownload();
+        element<HTMLAnchorElement>('#agent-download-run').click();
+      } catch (error) { videoError = error instanceof Error ? error.message : String(error); renderVideoDialog(); }
+    }
   });
   element('#video-dialog').addEventListener('error', event => {
     if (event.target instanceof HTMLVideoElement) {
@@ -579,7 +708,305 @@ function wireVideoEvents() {
       if (status) status.textContent = 'This browser cannot preview the file. Use Download video and open it in a compatible video player.';
     }
   }, true);
-  window.addEventListener('pagehide', () => { videoRender?.abort(); clearRenderedVideo(); });
+  window.addEventListener('pagehide', () => { videoRender?.abort(); clearRenderedVideo(); clearRunFile(); });
+}
+
+type CatalogAsset = { id: string; name: string } & (
+  | { kind: 'image' | 'audio'; source: string }
+  | { kind: 'preset'; preset: SoundPreset }
+);
+
+function assetCatalog(): CatalogAsset[] {
+  const assets: CatalogAsset[] = defaultConfig().levels.map(level => ({
+    id: `image:builtin:${level.id}`, name: `Built-in ${level.name}`, kind: 'image', source: level.image,
+  }));
+  for (const level of config.levels) assets.push({ id: `image:level:${level.id}`, name: level.name, kind: 'image', source: level.image });
+  for (const preset of ['soft', 'bright', 'wood', 'none'] as const) {
+    assets.push({ id: `preset:${preset}`, name: preset, kind: 'preset', preset });
+  }
+  for (const action of SOUND_ACTIONS) {
+    const sound = config.sounds[action];
+    if (sound.source) assets.push({ id: `audio:${action}`, name: sound.name || `${action} upload`, kind: 'audio', source: sound.source });
+  }
+  return assets;
+}
+
+function configView() {
+  return {
+    ...config,
+    levels: config.levels.map(level => ({
+      id: level.id, name: level.name, radius: level.radius, spriteScale: level.spriteScale,
+      color: level.color, imageAssetId: `image:level:${level.id}`,
+    })),
+    sounds: Object.fromEntries(SOUND_ACTIONS.map(action => [action, {
+      preset: config.sounds[action].preset, name: config.sounds[action].name,
+      uploadedAssetId: config.sounds[action].source ? `audio:${action}` : null,
+    }])),
+    note: 'Asset bytes are omitted. Patch only changed settings; use select_asset or file controls for media.',
+  };
+}
+
+function jobSnapshots(): Job[] {
+  const jobs: Job[] = [];
+  if (captureJob) {
+    const capture = { ...captureJob };
+    if (recording) {
+      capture.state = !simulation.running ? 'paused' : document.hidden ? 'waiting' : 'recording';
+      capture.phase = !simulation.running ? 'Resume simulation to continue capture'
+        : document.hidden ? 'Keep the Drop Lab browser tab active to continue capture' : 'Capturing simulation time';
+      capture.progress = Math.min(1, recording.seconds / config.video.duration);
+    }
+    jobs.push(capture);
+  }
+  if (renderJob) jobs.push(structuredClone(renderJob));
+  return jobs;
+}
+
+function agentState(includeItems = false) {
+  const frame = simulation.snapshot();
+  return {
+    sessionId, revision, saved, busy,
+    running: simulation.running, pageHidden: document.hidden, full: frame.full,
+    simulationTimeMs: frame.time, itemCount: frame.items.length, drops: frame.drops,
+    merges: frame.merges, score: frame.score, highestLevelIndex: frame.highest,
+    levels: config.levels.map((level, index) => ({
+      id: level.id, index, name: level.name, count: frame.items.filter(item => item.level === index).length,
+    })),
+    ...(includeItems ? { items: frame.items } : {}),
+    jobs: jobSnapshots(),
+    take: recordedRun ? {
+      duration: recordedRun.duration, frames: recordedRun.frames.length, events: recordedRun.events.length,
+      levels: recordedRun.config.levels.map(level => level.name),
+      sceneBackground: recordedRun.config.background,
+      note: 'Rendering uses this take, not the current live flask. Current video settings choose output framing/audio.',
+    } : null,
+    downloads: { videoReady: Boolean(lastVideo), runReady: Boolean(lastRunFile), canExportRun: Boolean(recordedRun && !recording) },
+  };
+}
+
+function capabilities() {
+  return {
+    ...COMMAND_GUIDE,
+    limits: {
+      commandBytes: 256 * 1024, assetBytes: MAX_ASSET_BYTES, setupBytes: MAX_CONFIG_BYTES,
+      audioSeconds: 10, capturedRunBytes: MAX_RUN_BYTES, capturedRunEvents: MAX_RUN_EVENTS,
+      intervalMs: [250, 5000], gravity: [0.2, 2], bounce: [0.05, 0.95], wallBounce: [0, 0.95],
+      weightMultiplier: [1, 3], mergeLofi: [0, 1], levels: [2, 10], radius: [10, 60], spriteScale: [1, 2.5],
+      mergeEffect: { styles: ['burst', 'ring', 'confetti', 'none'], duration: [0.2, 2], intensity: [0.25, 2] },
+      recordingSeconds: [1, 60], stopAfterSeconds: 0.5, maxBodies: 160,
+      video: { fps: [30, 60], resolution: [720, 1080], aspectRatio: ['9:16', '16:9', '1:1', '4:3', '3:4', 'custom'], customEvenDimensions: [240, 1920], format: ['mp4', 'webm'], quality: ['medium', 'high'] },
+    },
+    media: {
+      secureContext: window.isSecureContext, videoEncoderPresent: 'VideoEncoder' in window,
+      audioEncoderPresent: 'AudioEncoder' in window,
+      warning: 'API presence does not guarantee codec permission. Actual export can fail. The captured-run fallback does not require encoding.',
+    },
+    exampleNote: 'These examples are independent. Read get_state for the current expectedRevision after any configuration change.',
+    examples: [
+      { op: 'get_state' },
+      { op: 'update_config', id: 'configure-1', expectedRevision: revision, patch: { interval: 750, bounceJitter: true, weightMultiplier: 2, video: { duration: 10, aspectRatio: '9:16' } } },
+      { op: 'start_recording', id: 'capture-1', expectedRevision: revision },
+      { op: 'get_job_status' },
+    ],
+  };
+}
+
+function readAgentCommand(command: ReadCommand): unknown {
+  switch (command.op) {
+    case 'get_capabilities': return capabilities();
+    case 'get_state': return agentState(command.includeItems);
+    case 'get_config': return configView();
+    case 'get_assets': return {
+      assets: assetCatalog().map(asset => ({ id: asset.id, kind: asset.kind, name: asset.name })),
+      targets: [...config.levels.map(level => `level:${level.id}`), ...SOUND_ACTIONS.map(action => `sound:${action}`)],
+    };
+    case 'get_job_status': {
+      const jobs = jobSnapshots();
+      if (!command.jobId) return jobs;
+      const job = jobs.find(job => job.id === command.jobId);
+      if (!job) throw new CommandError('JOB_NOT_FOUND', 'Only the latest capture and render jobs are retained in this page session.');
+      return job;
+    }
+  }
+}
+
+async function validateAudioAssets(next: Config, previous?: Config) {
+  const sources = [...new Set(SOUND_ACTIONS.filter(action => next.sounds[action].source &&
+    next.sounds[action].source !== previous?.sounds[action].source).map(action => next.sounds[action].source))];
+  if (!sources.length) return;
+  const decoder = new OfflineAudioContext(1, 1, 48000);
+  for (const source of sources) await decodeSoundSource(decoder, source);
+}
+
+async function commitAgent(next: Config, confirmReset: boolean, previous = config) {
+  ensureAvailable();
+  const validated = validateConfig(next);
+  const resetsFlask = changesLevels(validated);
+  if (resetsFlask && !confirmReset) throw new CommandError('RESET_REQUIRED', 'Item-definition changes clear the flask. Repeat with a new ID and confirmReset:true if intended.');
+  await validateAudioAssets(validated, previous);
+  if (validated.soundEnabled && !previous.soundEnabled) await audio.unlock();
+  await commit(validated, undefined, previous);
+  return { resetsFlask, saved, config: configView() };
+}
+
+function selectAsset(assetId: string, target: string): Config {
+  const asset = assetCatalog().find(asset => asset.id === assetId);
+  if (!asset) throw new CommandError('UNKNOWN_ASSET', 'Read get_assets and use a current asset ID.');
+  const next = structuredClone(config);
+  const level = next.levels.find(level => target === `level:${level.id}`);
+  const action = SOUND_ACTIONS.find(action => target === `sound:${action}`);
+  if (level && asset.kind === 'image') level.image = asset.source;
+  else if (action && asset.kind === 'audio') next.sounds[action] = { preset: 'custom', source: asset.source, name: asset.name };
+  else if (action && asset.kind === 'preset') next.sounds[action].preset = asset.preset;
+  else throw new CommandError('INVALID_TARGET', 'Use an image for a level target, or audio/preset for a sound target.');
+  return next;
+}
+
+async function writeAgentCommand(command: WriteCommand): Promise<unknown> {
+  switch (command.op) {
+    case 'update_config': return commitAgent(patchConfig(config, command.patch), command.confirmReset);
+    case 'select_asset': return commitAgent(selectAsset(command.assetId, command.target), command.confirmReset);
+    case 'set_running':
+      ensureAvailable(true); setRunning(command.running); return agentState();
+    case 'drop_one':
+      ensureAvailable(true); dropOne(); return agentState();
+    case 'reset':
+      ensureAvailable(); reset(); return agentState();
+    case 'start_recording': return startRecording();
+    case 'stop_recording':
+      if (!recording) throw new CommandError('NO_RECORDING', 'No capture is in progress.');
+      finishRecording(); return agentState();
+    case 'render_video': {
+      ensureAvailable();
+      if (!recordedRun) throw new CommandError('NO_RECORDING', 'Finish or import a captured run first.');
+      void renderRecordedVideo().catch(report);
+      if (!renderJob) throw new CommandError('RENDER_FAILED', 'The render job could not start.');
+      return structuredClone(renderJob);
+    }
+    case 'cancel_render':
+      if (!videoRender || !renderJob) throw new CommandError('NOT_RENDERING', 'There is no active render to cancel.');
+      videoRender.abort();
+      return { jobId: renderJob.id, cancellationRequested: true };
+    case 'prepare_download':
+      if (command.kind === 'run') return prepareRunDownload();
+      if (!lastVideo) throw new CommandError('NOT_READY', 'A video has not finished rendering. Read get_job_status.');
+      return { name: lastVideo.name, selector: '#agent-download-video', browserLocal: true };
+  }
+}
+
+function refreshAutomation() {
+  if (!simulation) return;
+  const panel = element('#automation-panel');
+  panel.hidden = !automationMode;
+  element('#automation-toggle').setAttribute('aria-expanded', String(automationMode));
+  if (automationMode) element('#agent-state').textContent = JSON.stringify(agentState(), null, 2);
+  element<HTMLButtonElement>('#agent-prepare-run').disabled = !recordedRun || Boolean(recording);
+  for (const [selector, download] of [['#agent-download-video', lastVideo], ['#agent-download-run', lastRunFile]] as const) {
+    const link = element<HTMLAnchorElement>(selector);
+    link.hidden = !download;
+    if (download) { link.href = download.url; link.download = download.name; }
+    else { link.removeAttribute('href'); link.removeAttribute('download'); }
+  }
+}
+
+function refreshAssetTargets() {
+  const target = element<HTMLSelectElement>('#agent-asset-target');
+  const selected = target.value;
+  target.innerHTML = config.levels.map(level => `<option value="${escape(`level:${level.id}`)}">Image: ${escape(level.name)}</option>`).join('') +
+    SOUND_ACTIONS.map(action => `<option value="sound:${action}">Sound: ${action}</option>`).join('');
+  if ([...target.options].some(option => option.value === selected)) target.value = selected;
+}
+
+function showAgentResult(result: CommandResult) {
+  const output = element('#agent-response');
+  output.textContent = JSON.stringify(result, null, 2);
+  output.setAttribute('role', result.ok ? 'status' : 'alert');
+  refreshAutomation();
+}
+
+function agentFailure(error: unknown) {
+  showAgentResult({ ok: false, revision, error: {
+    code: error instanceof CommandError ? error.code : 'INVALID_FILE',
+    message: error instanceof Error ? error.message : String(error),
+  } });
+  report(error);
+}
+
+async function importCapturedRun(file: File) {
+  ensureAvailable();
+  busy = true;
+  refreshAutomation();
+  try {
+    const imported = await readRunFile(file);
+    await loadImages(imported.config);
+    await validateAudioAssets(imported.config);
+    clearRenderedVideo();
+    clearRunFile();
+    recordedRun = imported;
+    renderJob = undefined;
+    videoError = '';
+    captureJob = { id: crypto.randomUUID(), kind: 'capture', state: 'completed', progress: 1, phase: 'Imported captured run ready' };
+    showAgentResult({ ok: true, revision, data: { importedDuration: imported.duration, jobId: captureJob.id, liveFlaskUnchanged: true } });
+    notify('Captured run imported. Render it with the current video output settings.');
+  } finally { busy = false; renderVideoDialog(); refreshControls(); refreshAutomation(); }
+}
+
+function wireAutomation() {
+  agent = new AgentController({ revision: () => revision, read: readAgentCommand, write: writeAgentCommand });
+  element('#agent-guide').textContent = JSON.stringify(capabilities(), null, 2);
+  refreshAssetTargets();
+  refreshAutomation();
+  element('#automation-toggle').addEventListener('click', () => {
+    automationMode = !automationMode;
+    refreshAutomation();
+    if (automationMode) element('#automation-panel').scrollIntoView({ block: 'start' });
+  });
+  element('#agent-form').addEventListener('submit', event => {
+    event.preventDefault();
+    const button = element<HTMLButtonElement>('#agent-form button[type="submit"]');
+    button.disabled = true;
+    const output = element('#agent-response');
+    output.setAttribute('role', 'status');
+    output.textContent = 'Executing command...';
+    void agent.execute(element<HTMLTextAreaElement>('#agent-command').value).then(showAgentResult)
+      .finally(() => { button.disabled = false; });
+  });
+  element('#agent-refresh').addEventListener('click', () => { void agent.execute('{"op":"get_state"}').then(showAgentResult); });
+  element('#agent-prepare-run').addEventListener('click', () => {
+    void agent.execute(JSON.stringify({ op: 'prepare_download', kind: 'run', id: crypto.randomUUID(), expectedRevision: revision })).then(showAgentResult);
+  });
+  for (const selector of ['#run-file', '#agent-run-file']) {
+    element<HTMLInputElement>(selector).addEventListener('change', event => {
+      const input = event.target as HTMLInputElement;
+      const file = input.files?.[0];
+      if (!file) return;
+      void importCapturedRun(file).catch(error => {
+        videoError = error instanceof Error ? error.message : String(error);
+        renderVideoDialog();
+        agentFailure(error);
+      }).finally(() => { input.value = ''; });
+    });
+  }
+  element<HTMLInputElement>('#agent-asset-file').addEventListener('change', event => {
+    const input = event.target as HTMLInputElement;
+    const file = input.files?.[0];
+    if (!file) return;
+    const previous = config;
+    const target = element<HTMLSelectElement>('#agent-asset-target').value;
+    const confirmReset = element<HTMLInputElement>('#agent-confirm-reset').checked;
+    void (async () => {
+      ensureAvailable();
+      const next = structuredClone(previous);
+      const level = next.levels.find(level => target === `level:${level.id}`);
+      const action = SOUND_ACTIONS.find(action => target === `sound:${action}`);
+      if (level) level.image = await readFile(file, 'image');
+      else if (action) next.sounds[action] = { preset: 'custom', source: await readFile(file, 'audio'), name: file.name };
+      else throw new CommandError('INVALID_TARGET', 'Select a current upload target.');
+      const data = await commitAgent(next, confirmReset, previous);
+      showAgentResult({ ok: true, revision, data });
+    })().catch(agentFailure).finally(() => { input.value = ''; });
+  });
+  document.addEventListener('visibilitychange', refreshAutomation);
 }
 
 function wireEvents() {
@@ -588,8 +1015,7 @@ function wireEvents() {
   element('#pause').addEventListener('click', pause);
   element('#reset').addEventListener('click', reset);
   element('#drop').addEventListener('click', () => {
-    if (!simulation.running) { notify('Resume the simulation before adding another drop.'); return; }
-    if (!simulation.drop()) notify('The neck needs a little room. Dropping will resume automatically.');
+    try { dropOne(); } catch (error) { report(error); }
   });
   element('#mute').addEventListener('click', () => {
     void (async () => {
@@ -713,6 +1139,7 @@ async function start() {
   updateSaveStatus();
   wireEvents();
   wireVideoEvents();
+  wireAutomation();
   if (loadError) report(loadError);
   if (config.soundEnabled) {
     document.addEventListener('pointerdown', () => { void audio.unlock().catch(report); }, { once: true });
@@ -721,6 +1148,7 @@ async function start() {
   let previous = performance.now();
   let accumulator = 0;
   let metricsElapsed = 0;
+  let agentElapsed = 0;
   function frame(now: number) {
     const elapsed = document.hidden ? 0 : Math.min(now - previous, 50);
     previous = now;
@@ -734,6 +1162,8 @@ async function start() {
     renderer.draw(simulation);
     metricsElapsed += elapsed;
     if (metricsElapsed > 100) { updateMetrics(); metricsElapsed = 0; }
+    agentElapsed += elapsed;
+    if (agentElapsed > 500) { if (automationMode) refreshAutomation(); agentElapsed = 0; }
     requestAnimationFrame(frame);
   }
   updateMetrics();

@@ -31,6 +31,86 @@ npm run preview
 - **Save video**: record the current simulation, render it with Remotion, then download the video. See the workflow below.
 - **Import / Export**: portable versioned JSON, including embedded images and audio. Settings also persist in browser local storage; storage failures are shown explicitly. The live simulation is not saved.
 
+## Browser agents and ChatGPT
+
+Drop Lab can remain a **static frontend**. ChatGPT Work's cloud browser (or another browser-controlling assistant) can operate the visible interface. Ordinary text chat cannot control it just by receiving a URL. No MCP server, backend, OpenAI SDK, or AI API key is required.
+
+Open **Automation** above the flask, or visit `https://your-hosted-site/?agent=1`. This only opens the panel; it does not execute commands. The panel includes a command guide, a JSON input, structured responses, live state, upload controls, and download links. It does not expose an arbitrary JavaScript interpreter.
+
+The cloud browser has its **own** flask, settings, files, and storage. It does not inherit your local browser's uploads or active run. Supply files through the browser's supported upload workflow or take over the browser if necessary. Setup JSON transfers settings/assets; captured-run JSON transfers the actual take. Read [OpenAI's cloud browser guidance](https://help.openai.com/en/articles/20001280-using-cloud-browser-in-chatgpt) for account availability, permissions, and restrictions.
+
+### Commands
+
+Submit one JSON object at a time. Start with:
+
+```json
+{"op":"get_capabilities"}
+```
+
+Read `get_state` for the current `revision`. Every mutation requires a unique `id` and that value as `expectedRevision`:
+
+```json
+{
+  "op": "update_config",
+  "id": "configure-1",
+  "expectedRevision": 0,
+  "patch": {
+    "interval": 750,
+    "bounceJitter": true,
+    "weightMultiplier": 2,
+    "video": {"duration": 10, "aspectRatio": "9:16"}
+  }
+}
+```
+
+Use the returned revision for subsequent mutations, rather than assuming it is still zero. Settings patches preserve omitted fields and are validated against the same rules as the manual controls.
+
+| Operation | Additional fields / behavior |
+| --- | --- |
+| `get_capabilities` | Read command guide, limits, and browser feature indicators |
+| `get_state` | Optional `includeItems: true` for up to 160 item poses |
+| `get_config` | Current settings with asset references instead of large embedded media; use partial patches, not the metadata response as a full setup |
+| `get_assets` | Built-in/current image, uploaded audio, and sound-preset IDs, plus valid targets |
+| `get_job_status` | Optional `jobId`; latest capture/render jobs only |
+| `update_config` | `patch`; item-definition changes additionally require `confirmReset: true` |
+| `select_asset` | `assetId`, `target` (`level:<id>` or `sound:<action>`); image changes require reset acknowledgment |
+| `set_running` | `running: true` or `false`, not a toggle |
+| `drop_one` | Requires a running simulation and room at the neck |
+| `reset` | Clears the live flask, not settings or the captured take |
+| `start_recording` | Uses current `video.duration`; replaces the previous take |
+| `stop_recording` | Requires at least 0.5 seconds of captured simulation time |
+| `render_video` | Starts a render job; submission is **not** completion |
+| `cancel_render` | Requests cancellation; poll the job until `cancelled` |
+| `prepare_download` | `kind: "video"` or `"run"`; then click the corresponding Download link |
+
+`dropLevel`, item levels, and `highestLevelIndex` are zero-based. Asset targets use stable level IDs instead.
+
+The last 50 accepted mutation IDs are remembered **in the current page session**. Retrying an identical request returns its original result without repeating it; changing its arguments requires a new ID. Refreshing the page starts a new session and clears this history. If a command failed because it was too early or the settings changed, read state and submit a new request. Status reads are not mutations.
+
+Errors such as `STALE_REVISION`, `RESET_REQUIRED`, `BUSY`, `PAUSED`, `NECK_BLOCKED`, and `NOT_READY` are explicit. File controls retain the existing asynchronous-upload conflict checks. No asset path or remote URL is accepted. Commands are limited to 256 KiB; use file controls for media and recordings.
+
+### Recording, downloads, and fallback
+
+1. Apply settings, then submit `start_recording` with a fresh ID/current revision.
+2. Leave the Drop Lab tab active in the agent's browser. Inspect `get_job_status`; paused simulation and hidden-page waiting are reported explicitly.
+3. When capture is `completed`, submit `render_video`.
+4. Inspect the render job until it is `completed`, `failed`, or `cancelled`. Then use **Download video** if available.
+5. If the browser blocks media encoding, choose **Prepare captured-run download**, then **Download captured run**. Open Drop Lab in a supported normal browser, choose **Import captured run** in Save video or Automation, and render it there.
+
+Captured runs use the versioned `drop-lab-run` JSON format and include frozen configuration/assets, timestamps, body poses, statistics, and sound/effect events. Limits: 100 MiB per file, 0.5-60 seconds, 60 FPS capture, 160 items per frame, and 200,000 events. Invalid files do not replace the current take. Imported takes render their original scene/sounds with the current output dimensions/overlays; importing does not alter the live flask or setup. Unlike setup JSON, this preserves the exact motion rather than rerunning random physics.
+
+API presence does not prove codec permission. Failed exports never silently remove audio or switch formats. Takes and download links remain browser-local and in memory; download them before refresh. Cloud-browser downloads may require the assistant's supported file-return flow or user takeover to retrieve. Blob URLs are not public URLs and cannot be fetched from another browser.
+
+### Static hosting and starter prompt
+
+Run `npm run build` and publish `dist` to an HTTPS static host. Root hosting needs no application server. For subdirectory hosting, build with the host's base path, for example `npm run build -- --base=/dropsim/`, and use the matching hosted URL. Retain the generated lazy-loaded chunks; do not copy just the HTML file.
+
+Suggested prompt:
+
+> Open `<hosted-url>?agent=1`. Read the command guide and current state. Enable bounce jitter, use a 0.75-second drop interval and 2x weight multiplier, and capture 10 seconds. Keep the Drop Lab tab active while recording. Export a clean portrait video, and report the highest level and merge count. If encoding fails, download the captured run for rendering in my normal browser. Inspect each command response and use the latest configuration revision.
+
+Browser-agent access, file transfer, and media codecs vary by provider and account. Local browser tests are not proof of compatibility with ChatGPT's cloud browser. Test the actual hosted site in the target account; do not disable safeguards to bypass access or codec restrictions.
+
 ## Physics and artwork
 
 The open-neck round-bottom flask uses overlapping static wall segments. Circular bodies run at a fixed 120 Hz with bounded velocity to reduce tunneling. Contacting equal-level items are consumed exactly once and replaced by the next level. The new body inherits average linear/angular velocity and is moved inward if its larger radius would intersect the flask. Maximum-level items remain separate.
@@ -77,7 +157,8 @@ Older version-1 setup files are migrated with defaults for video/effects/lo-fi s
 - [Renderer](src/renderer.ts): high-DPI canvas drawing, image loading, and merge particles.
 - [Interface](src/main.ts): responsive controls, file uploads, local persistence, and keyboard shortcuts.
 - [Styles](src/style.css): responsive layout and reduced-motion support.
-- [Recording](src/recording.ts): immutable run capture and frame-rate mapping.
+- [Recording](src/recording.ts): immutable run capture, frame-rate mapping, and validated portable takes.
+- [Automation](src/agent.ts): typed command validation, configuration patches, revisions, and bounded request deduplication.
 - [Video](src/video.tsx): client-side Remotion composition, codec checks, and video export.
 - [Merge visuals](src/effects.ts): deterministic configurable effect geometry.
 - [Sound design](src/sound-design.ts): shared live/offline synthesis, varispeed, filtering, and WAV output.
