@@ -30,6 +30,13 @@ export function soundCooldown(action: SoundAction) {
   return action === 'merge' ? 0.07 : 0.13;
 }
 
+export async function decodeSoundSource(context: BaseAudioContext, source: string, signal?: AbortSignal): Promise<AudioBuffer> {
+  const response = await fetch(source, signal ? { signal } : undefined);
+  const decoded = await context.decodeAudioData(await response.arrayBuffer());
+  if (decoded.duration > 10) throw new Error('Use sound effects of 10 seconds or less.');
+  return decoded;
+}
+
 export function shouldPlaySound(
   action: SoundAction, level: number, at: number,
   current: Pick<SoundPlayback, 'level' | 'endsAt'> | undefined,
@@ -132,9 +139,7 @@ export async function renderSoundtrack(run: RecordedRun, signal: AbortSignal): P
     const sound = run.config.sounds[action];
     if (sound.preset !== 'custom' || buffers.has(sound.source)) continue;
     signal.throwIfAborted();
-    const response = await fetch(sound.source, { signal });
-    const decoded = await context.decodeAudioData(await response.arrayBuffer());
-    if (decoded.duration > 10) throw new Error(`The ${action} audio exceeds 10 seconds.`);
+    const decoded = await decodeSoundSource(context, sound.source, signal);
     buffers.set(sound.source, decoded);
   }
   const lastPlayed = new Map<SoundAction, number>();
