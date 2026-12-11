@@ -10,7 +10,7 @@ const zip = entries => new File([zipSync(entries)], 'project.zip');
 
 test('chat paste supports fenced JSON, partial settings and optional item fields', async () => {
   const input = manifest({
-    interval: 450, mergeLofi: 1, video: { duration: 8 },
+    interval: 450, mergeLofi: 1, video: { duration: 8, flaskZoom: 100 },
     levels: [{ name: 'Pup' }, { name: 'Big Dog', radius: 30 }],
     sounds: { drop: { preset: 'none' } },
   });
@@ -19,6 +19,7 @@ test('chat paste supports fenced JSON, partial settings and optional item fields
   assert.equal(project.levels[1].radius, 30);
   assert.match(project.levels[0].image, /^data:image\/svg/);
   assert.equal(project.video.duration, 8);
+  assert.equal(project.video.flaskZoom, 100);
   assert.equal(project.video.aspectRatio, '9:16');
   assert.equal(project.sounds.drop.preset, 'none');
   assert.equal(project.sounds.merge.preset, 'bright');

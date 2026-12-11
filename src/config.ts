@@ -32,6 +32,7 @@ export interface VideoSettings {
   resolution: 720 | 1080;
   customWidth: number;
   customHeight: number;
+  flaskZoom: number;
   fps: 30 | 60;
   duration: number;
   format: 'mp4' | 'webm';
@@ -46,7 +47,7 @@ export function defaultMergeEffect(): MergeEffect {
 
 export function defaultVideoSettings(): VideoSettings {
   return {
-    aspectRatio: '9:16', resolution: 720, customWidth: 1280, customHeight: 720,
+    aspectRatio: '9:16', resolution: 720, customWidth: 1280, customHeight: 720, flaskZoom: 0,
     fps: 30, duration: 15, format: 'mp4', quality: 'high', includeAudio: true,
     overlays: { branding: false, statistics: false, evolution: false, dropGuide: false, flaskMarks: false, caption: false, grid: false, physicsGuides: false },
   };
@@ -182,11 +183,14 @@ export function validateVideoSettings(value: unknown): VideoSettings {
   };
   const duration = number(input.duration, 1, 60, 'Recording duration');
   if (!Number.isInteger(duration)) throw new Error('Recording duration must be a whole number of seconds.');
+  const flaskZoom = number(input.flaskZoom === undefined ? 0 : input.flaskZoom, 0, 100, 'Flask zoom');
+  if (!Number.isInteger(flaskZoom)) throw new Error('Flask zoom must be a whole percentage.');
   return {
     aspectRatio: choice(input.aspectRatio, ['9:16', '16:9', '1:1', '4:3', '3:4', 'custom'] as const, 'video aspect ratio'),
     resolution: choice(input.resolution, [720, 1080] as const, 'video resolution'),
     customWidth: dimensions(input.customWidth, 'Video width'),
     customHeight: dimensions(input.customHeight, 'Video height'),
+    flaskZoom,
     fps: choice(input.fps, [30, 60] as const, 'video frame rate'),
     duration,
     format: choice(input.format, ['mp4', 'webm'] as const, 'video format'),

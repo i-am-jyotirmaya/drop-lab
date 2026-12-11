@@ -140,7 +140,7 @@ Images: PNG, JPEG, WebP, GIF, or SVG up to 2 MB each. Audio: browser-decodable M
 1. Open **Save video**. Choose a recording duration of 1-60 seconds. The default is 15 seconds, 720 x 1280 portrait, 30 FPS, high-quality MP4, with action audio and **all overlays off**.
 2. Click **Start recording**. It captures the actual current flask, not a new randomized replay. Reset first if you want an empty-flask opening. Manual drops are included. Setup changes and resets are locked during capture; pauses and inactive-tab time do not advance the recording.
 3. Capture finishes automatically, or reopen **Save video** and choose **Stop recording** after at least half a second.
-4. Adjust framing and overlays, then click **Render video**. The live simulation pauses during encoding and resumes its previous state afterwards. Rendering can be cancelled without losing the take.
+4. Adjust **Flask zoom**, framing, and overlays, then click **Render video**. The zoom runs from the original wide view to a tight fit with a small margin around the flask. The live simulation pauses during encoding and resumes its previous state afterwards. Rendering can be cancelled without losing the take.
 5. Click **Download video**. The recording and rendered download remain in memory until replaced or the page is refreshed; they are not part of the settings JSON.
 
 Ratios: 9:16, 16:9, 1:1, 4:3, 3:4, or custom even dimensions from 240-1920 pixels. Presets offer 720p/1080p short-edge resolution. Output supports 30 or 60 FPS and MP4 (H.264/AAC) or WebM (VP8/Opus). The flask is fitted without cropping or stretching.

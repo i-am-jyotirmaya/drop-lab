@@ -194,7 +194,7 @@ input.switch:checked::before { transform: translateX(12px); }
 .video-settings-fields legend { font-size: 12px; font-weight: 600; margin-bottom: 13px; }
 .video-fields { display: grid; grid-template-columns: 1fr 1fr; gap: 13px; }
 .video-fields select, .video-fields input { width: 100%; min-width: 0; display: block; border: 1px solid #e8e0ee; padding: 8px; margin-top: 6px; border-radius: 7px; font-size: 11px; color: #82708f; background: #fdfbff; }
-.video-fields + .video-check { margin-top: 17px; }
+.video-zoom { margin-top: 17px; }
 .video-settings-fields h3 { font-size: 12px; margin: 21px 0 12px; }
 .video-overlays { display: grid; grid-template-columns: 1fr 1fr; gap: 9px; }
 .video-check { display: flex; align-items: center; gap: 7px; font-size: 10px; line-height: 1.5; color: #907b9e; cursor: pointer; }

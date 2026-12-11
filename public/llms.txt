@@ -19,7 +19,7 @@ Drop Lab records and renders a drop-and-merge simulation in the user's browser. 
     "interval": 400,
     "bounceJitter": true,
     "mergeLofi": 1,
-    "video": { "duration": 15, "aspectRatio": "9:16", "format": "mp4", "includeAudio": true },
+    "video": { "duration": 15, "aspectRatio": "9:16", "flaskZoom": 100, "format": "mp4", "includeAudio": true },
     "levels": [
       { "name": "Pup", "radius": 18, "image": "media/pup.png" },
       { "name": "Big Dog", "radius": 28, "image": "media/big-dog.png" },
@@ -45,6 +45,7 @@ The sample uses ZIP-relative paths. For individually selected files, use just `p
 - `sounds` actions are `drop`, `wall`, `touch`, `merge`, and `full`. Presets are `soft`, `bright`, `wood`, and `none`. Providing a `source` automatically selects `custom` unless you set another preset. Optional `name` changes the displayed file label. `mergeLofi` ranges from 0 to 1 and makes higher-level merges slower, deeper, and bassier. `soundEnabled` controls live playback. `video.includeAudio` controls the exported soundtrack.
 - `interval` is 250–5000 milliseconds. `dropLevel` is a zero-based index. Optional world settings include `gravity` (0.2–2), `bounce` (0.05–0.95), `wallBounce` (0–0.95), `bounceJitter` (boolean), `weightMultiplier` (1–3), `background` and `wallColor` (six-digit hex), `guides` (boolean), and `volume` (0–1).
 - `video.duration` is a whole number from 1–60 seconds. `aspectRatio` is `9:16`, `16:9`, `1:1`, `4:3`, `3:4`, or `custom` (set even `customWidth` and `customHeight` between 240 and 1920). `resolution` is 720 or 1080. `fps` is 30 or 60. Use `mp4` or `webm` for `format` and `medium` or `high` for `quality`. Overlays default off.
+- `video.flaskZoom` is a whole number from 0 to 100. At 0 the video uses the wide view. At 100 the flask nearly touches the limiting frame edges, with space reserved for enabled overlays.
 
 ## Media and rendering
 

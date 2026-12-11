@@ -546,12 +546,17 @@ function renderVideoDialog() {
           <label class="text-label">File format<select id="video-format" data-video-property="format" aria-label="Video format">${option('mp4', 'MP4 · H.264 / AAC', settings.format)}${option('webm', 'WebM · VP8 / Opus', settings.format)}</select></label>
           <label class="text-label">Quality<select id="video-quality" data-video-property="quality" aria-label="Video quality">${option('high', 'High', settings.quality)}${option('medium', 'Balanced', settings.quality)}</select></label>
         </div>
+        <div class="control-group video-zoom">
+          <div class="control-label"><label for="video-flask-zoom">Flask zoom</label><output id="video-flask-zoom-output" for="video-flask-zoom">${settings.flaskZoom}%</output></div>
+          <input id="video-flask-zoom" data-video-property="flaskZoom" type="range" min="0" max="100" step="1" value="${settings.flaskZoom}" />
+          <div class="range-ends"><span>Wide</span><span>Tight fit</span></div>
+        </div>
         <label class="video-check"><input id="video-audio" type="checkbox" data-video-property="includeAudio" ${settings.includeAudio ? 'checked' : ''}/>Include action sounds (independent of live mute)</label>
         <h3>Keep these elements in the video</h3>
         <div class="video-overlays">${OVERLAY_KEYS.map(key => `<label class="video-check"><input id="overlay-${key}" type="checkbox" data-video-overlay="${key}" ${settings.overlays[key] ? 'checked' : ''}/>${overlayNames[key]}</label>`).join('')}</div>
       </fieldset>
     </div>
-    <p class="video-note">Clean by default: all overlays are off. Buttons, settings, and dialogs are never recorded. Choose a different ratio or overlays after recording without changing the captured physics.</p>
+    <p class="video-note">Adjust the ratio, zoom, and overlays even after recording. The preview shows the export framing.</p>
     <div class="video-status" id="recording-status" role="status">${recording ? 'Recording your flask...' : recordedRun ? `${recordedRun.duration.toFixed(1)} seconds captured. Scene, effects, and sounds use the setup from the recording.` : 'Start recording from the current flask, or reset the flask first for a fresh run.'}</div>
     <div class="video-error" id="video-error" role="alert" ${videoError ? '' : 'hidden'}>${escape(videoError)}</div>
     <div id="video-render-status" role="status">${videoRender ? 'Rendering video...' : ''}</div>
@@ -574,13 +579,21 @@ function renderVideoDialog() {
 
 async function updateVideoPreview() {
   const canvas = element<HTMLCanvasElement>('#video-preview');
+  const zoom = element<HTMLInputElement>('#video-flask-zoom');
+  const zoomValue = element<HTMLOutputElement>('#video-flask-zoom-output');
+  const settings = config.video;
   const sceneConfig = recordedRun?.config ?? config;
   const frame = recordedRun ? recordedRun.frames[Math.floor(recordedRun.frames.length / 2)]! : simulation.snapshot();
+  const events = recordedRun?.events ?? renderer.recentEffects();
   const images = await loadImages(sceneConfig);
   if (!canvas.isConnected) return;
-  const preview = new Renderer(canvas, images, videoDimensions(config.video));
-  preview.drawFrame(frame, sceneConfig, recordedRun?.events ?? renderer.recentEffects(), config.video.overlays);
-  preview.destroy();
+  const preview = new Renderer(canvas, images, videoDimensions(settings));
+  const draw = () => {
+    zoomValue.value = `${zoom.value}%`;
+    preview.drawFrame(frame, sceneConfig, events, settings.overlays, zoom.valueAsNumber);
+  };
+  zoom.addEventListener('input', draw);
+  draw();
 }
 
 function startRecording() {
@@ -689,6 +702,7 @@ function wireVideoEvents() {
           case 'resolution': next.video.resolution = Number(target.value) as 720 | 1080; break;
           case 'customWidth': next.video.customWidth = Number(target.value); break;
           case 'customHeight': next.video.customHeight = Number(target.value); break;
+          case 'flaskZoom': next.video.flaskZoom = Number(target.value); break;
           case 'fps': next.video.fps = Number(target.value) as 30 | 60; break;
           case 'duration': next.video.duration = Number(target.value); break;
           case 'format': next.video.format = target.value as Config['video']['format']; break;
@@ -830,7 +844,7 @@ function capabilities() {
       weightMultiplier: [1, 3], mergeLofi: [0, 1], levels: [2, 10], radius: [10, 60], spriteScale: [1, 2.5],
       mergeEffect: { styles: ['burst', 'ring', 'confetti', 'none'], duration: [0.2, 2], intensity: [0.25, 2] },
       recordingSeconds: [1, 60], stopAfterSeconds: 0.5, maxBodies: 160,
-      video: { fps: [30, 60], resolution: [720, 1080], aspectRatio: ['9:16', '16:9', '1:1', '4:3', '3:4', 'custom'], customEvenDimensions: [240, 1920], format: ['mp4', 'webm'], quality: ['medium', 'high'] },
+      video: { fps: [30, 60], resolution: [720, 1080], aspectRatio: ['9:16', '16:9', '1:1', '4:3', '3:4', 'custom'], customEvenDimensions: [240, 1920], flaskZoom: [0, 100], format: ['mp4', 'webm'], quality: ['medium', 'high'] },
     },
     media: {
       secureContext: window.isSecureContext, videoEncoderPresent: 'VideoEncoder' in window,
