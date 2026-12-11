@@ -50,7 +50,7 @@ export async function exportVideo(
         return () => { painter.current?.destroy(); };
       }, []);
       useLayoutEffect(() => {
-        painter.current!.drawFrame(recordedFrame(run, frame, options.fps), run.config, run.events, options.overlays);
+        painter.current!.drawFrame(recordedFrame(run, frame, options.fps), run.config, run.events, options.overlays, options.flaskZoom);
       }, [frame]);
       return (
         <div style={{ position: 'absolute', inset: 0, width: size.width, height: size.height, backgroundColor: run.config.background }}>

@@ -4,6 +4,32 @@ import { FLASK_POINTS, LIP_Y, Simulation, WALL_THICKNESS, WORLD_HEIGHT, WORLD_WI
 import type { SceneFrame, SimulationEvent } from './physics.ts';
 import { mergeVisual } from './effects.ts';
 
+const WALL_RADIUS = WALL_THICKNESS / 2;
+const FLASK_WIDTH = 2 * (Math.max(...FLASK_POINTS.map(point => Math.abs(point.x - WORLD_WIDTH / 2))) + WALL_RADIUS);
+const FLASK_TOP = Math.min(...FLASK_POINTS.map(point => point.y)) - WALL_RADIUS;
+const FLASK_BOTTOM = Math.max(...FLASK_POINTS.map(point => point.y)) + WALL_RADIUS;
+const DROP_GUIDE_TOP = 36;
+
+export function flaskFraming(width: number, height: number, overlays: VideoOverlays, zoom: number) {
+  const unit = Math.min(width, height) / WORLD_WIDTH;
+  const top = ((overlays.branding ? 42 : 0) + (overlays.statistics ? 54 : 0)) * unit;
+  const bottom = overlays.evolution ? 88 * unit : 0;
+  const sceneHeight = height - top - bottom;
+  const wideScale = Math.min(width / WORLD_WIDTH, sceneHeight / WORLD_HEIGHT);
+  const wideY = top + (sceneHeight - WORLD_HEIGHT * wideScale) / 2;
+  const focusTop = overlays.dropGuide ? DROP_GUIDE_TOP : FLASK_TOP;
+  const padding = Math.min(width, sceneHeight) * 0.02;
+  const closeScale = Math.min((width - 2 * padding) / FLASK_WIDTH, (sceneHeight - 2 * padding) / (FLASK_BOTTOM - focusTop));
+  const closeY = top + (sceneHeight - (focusTop + FLASK_BOTTOM) * closeScale) / 2;
+  const amount = zoom / 100;
+  const scale = wideScale + (closeScale - wideScale) * amount;
+  return {
+    unit, top, sceneHeight, scale,
+    x: (width - WORLD_WIDTH * scale) / 2,
+    y: wideY + (closeY - wideY) * amount,
+  };
+}
+
 export async function loadImages(config: Config): Promise<Map<string, HTMLImageElement>> {
   const entries = await Promise.all(config.levels.map(async level => {
     const image = new Image();
@@ -86,19 +112,21 @@ export class Renderer {
     });
   }
 
-  drawFrame(frame: SceneFrame, config: Config, events: SimulationEvent[], overlays: VideoOverlays) {
+  drawFrame(frame: SceneFrame, config: Config, events: SimulationEvent[], overlays: VideoOverlays, flaskZoom = 0) {
     const ctx = this.ctx;
     const ratio = this.canvas.width / Math.max(this.width, 1);
     ctx.setTransform(ratio, 0, 0, ratio, 0, 0);
     ctx.clearRect(0, 0, this.width, this.height);
     ctx.fillStyle = config.background;
     ctx.fillRect(0, 0, this.width, this.height);
-    const unit = Math.min(this.width, this.height) / WORLD_WIDTH;
-    const top = ((overlays.branding ? 42 : 0) + (overlays.statistics ? 54 : 0)) * unit;
-    const bottom = overlays.evolution ? 88 * unit : 0;
-    const scale = Math.min(this.width / WORLD_WIDTH, (this.height - top - bottom) / WORLD_HEIGHT);
+    const { unit, top, sceneHeight, scale, x, y } = flaskFraming(this.width, this.height, overlays, flaskZoom);
     ctx.save();
-    ctx.translate((this.width - WORLD_WIDTH * scale) / 2, top + (this.height - top - bottom - WORLD_HEIGHT * scale) / 2);
+    if (flaskZoom && (top > 0 || sceneHeight < this.height)) {
+      ctx.beginPath();
+      ctx.rect(0, top, this.width, sceneHeight);
+      ctx.clip();
+    }
+    ctx.translate(x, y);
     ctx.scale(scale, scale);
 
     ctx.fillStyle = '#77708d18';

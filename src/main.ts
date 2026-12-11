@@ -6,8 +6,9 @@ import { loadImages, Renderer } from './renderer.ts';
 import { SoundEngine } from './audio.ts';
 import { MAX_RUN_BYTES, MAX_RUN_EVENTS, readRunFile, RunRecorder, serializeRun } from './recording.ts';
 import type { RecordedRun } from './recording.ts';
-import { AgentController, COMMAND_GUIDE, CommandError, patchConfig } from './agent.ts';
+import { AgentController, COMMAND_GUIDE, CommandError, MAX_COMMAND_BYTES, patchConfig } from './agent.ts';
 import type { CommandResult, ReadCommand, WriteCommand } from './agent.ts';
+import { MAX_PROJECT_ZIP_BYTES, readProject } from './project.ts';
 import { decodeSoundSource } from './sound-design.ts';
 
 const icons: Record<string, string> = {
@@ -68,6 +69,7 @@ app.innerHTML = `
     <section id="automation-panel" class="automation-panel" aria-labelledby="automation-title" hidden>
       <h2 id="automation-title">Browser automation</h2>
       <p>Use visible controls or JSON commands. No backend or AI key is required. This browser has its own settings and files. Keep this tab active during capture; a hidden tab or paused simulation does not advance recording.</p>
+      <div class="video-actions"><button class="button primary" id="agent-import-project" type="button">Import from chat</button><a class="button outline" href="${import.meta.env.BASE_URL}llms.txt" target="_blank" rel="noopener">Project format for AI</a></div>
       <details><summary>Command guide and limits</summary><pre id="agent-guide"></pre></details>
       <div class="automation-grid">
         <form id="agent-form">
@@ -126,7 +128,30 @@ app.innerHTML = `
     <footer class="page-footer"><span>MADE FOR THE JOY OF WATCHING THINGS HAPPEN.</span><span>Real physics. Endless possibilities. ${icon('spark')}</span></footer>
   </main>
   <div id="notice" class="notice" role="status" hidden><span id="notice-text"></span><button class="icon-button" id="dismiss" aria-label="Dismiss notification">${icon('close')}</button></div>
-  <input type="file" id="config-file" accept="application/json,.json" hidden />
+  <dialog id="project-dialog" aria-labelledby="project-title">
+    <div class="dialog-heading"><h2 id="project-title">Import a Drop Lab project</h2><button class="icon-button" id="project-close" type="button" aria-label="Close import">${icon('close')}</button></div>
+    <p>Choose a JSON setup or ZIP from your chat. You can also paste project JSON and attach its media files. <a href="${import.meta.env.BASE_URL}llms.txt" target="_blank" rel="noopener">Project format for AI</a></p>
+    <form id="project-form">
+      <fieldset id="project-fields">
+        <label for="config-file">Project file (.json or .zip)</label>
+        <input type="file" id="config-file" accept="application/json,.json,application/zip,.zip" />
+        <details>
+          <summary>Paste JSON or attach media</summary>
+          <label for="project-json">Project JSON</label>
+          <textarea id="project-json" rows="5" spellcheck="false"></textarea>
+          <label for="project-assets">Media files referenced by name</label>
+          <input type="file" id="project-assets" accept="image/*,audio/*,.m4a,.aac,.flac,.mp4,.webm,.ogg" multiple />
+        </details>
+        <label class="video-check"><input type="checkbox" id="project-remote" />Allow downloads from HTTPS media links in this project</label>
+        <p>Item changes reset the flask. Recording starts with an empty flask and replaces the previous take. Keep this tab active through capture.</p>
+        <div class="video-actions">
+          <button class="button outline" type="submit">Apply setup</button>
+          <button class="button primary" type="submit" id="project-record">Apply, record &amp; render</button>
+        </div>
+      </fieldset>
+      <p id="project-status" role="status"></p>
+    </form>
+  </dialog>
   <input type="file" id="run-file" accept="application/json,.json" aria-label="Import captured run" hidden />
   <dialog id="video-dialog" aria-labelledby="video-title"></dialog>
   <dialog id="help-dialog"><div class="dialog-heading"><span class="brand-mark">${icon('flask')}</span><h2>A little guide to Drop Lab</h2></div><p>Items fall automatically into the flask. Two touching items of the same level merge into the next one. The final level stays in the flask. Higher levels bounce less; their weight increase is configurable.</p><p>Use <strong>World</strong> to set the pace, gravity, weight multiplier per level, separate wall/item bounciness, colors, and merge visuals. Use <strong>Items</strong> to build your own evolution chain with image uploads. Use <strong>Sounds</strong> for separate drop, wall, item, merge, and full-flask effects. Merge lo-fi depth makes higher-level merge cues lower, slower, and bassier.</p><p>The physics shape is always a circle. Images keep their aspect ratio and are never smaller than that circle. Transparent padding in an uploaded image is part of its bounds; crop it or increase the sprite size to fit your artwork. Physics outlines help you check the fit.</p><p>Choose <strong>Save video</strong>, configure the aspect ratio, duration, audio, and optional overlays, then <strong>Start recording</strong>. After capture, render and download your video. Controls are never included; all overlays are off by default. Takes stay in memory until refresh, so download your finished video. Use a normal Chrome or Edge window if an embedded browser blocks media codecs.</p><p>Dropping waits when the neck is blocked; the physics keeps running. Changing item definitions clears the flask. Settings save locally; <strong>Export setup</strong> includes uploaded images and sounds, but not the current flask.</p><p class="dialog-tip"><kbd>space</kbd> pause / resume <span> &nbsp; </span><kbd>R</kbd> reset flask</p><form method="dialog"><button class="button primary">Got it. Let's drop.</button></form></dialog>
@@ -142,6 +167,7 @@ let renderer: Renderer;
 let audio: SoundEngine;
 let mergePreviewLevel = 1;
 let recording: RunRecorder | undefined;
+let renderAfterCapture = false;
 let recordedRun: RecordedRun | undefined;
 let videoRender: AbortController | undefined;
 let lastVideo: { url: string; name: string } | undefined;
@@ -520,12 +546,17 @@ function renderVideoDialog() {
           <label class="text-label">File format<select id="video-format" data-video-property="format" aria-label="Video format">${option('mp4', 'MP4 · H.264 / AAC', settings.format)}${option('webm', 'WebM · VP8 / Opus', settings.format)}</select></label>
           <label class="text-label">Quality<select id="video-quality" data-video-property="quality" aria-label="Video quality">${option('high', 'High', settings.quality)}${option('medium', 'Balanced', settings.quality)}</select></label>
         </div>
+        <div class="control-group video-zoom">
+          <div class="control-label"><label for="video-flask-zoom">Flask zoom</label><output id="video-flask-zoom-output" for="video-flask-zoom">${settings.flaskZoom}%</output></div>
+          <input id="video-flask-zoom" data-video-property="flaskZoom" type="range" min="0" max="100" step="1" value="${settings.flaskZoom}" />
+          <div class="range-ends"><span>Wide</span><span>Tight fit</span></div>
+        </div>
         <label class="video-check"><input id="video-audio" type="checkbox" data-video-property="includeAudio" ${settings.includeAudio ? 'checked' : ''}/>Include action sounds (independent of live mute)</label>
         <h3>Keep these elements in the video</h3>
         <div class="video-overlays">${OVERLAY_KEYS.map(key => `<label class="video-check"><input id="overlay-${key}" type="checkbox" data-video-overlay="${key}" ${settings.overlays[key] ? 'checked' : ''}/>${overlayNames[key]}</label>`).join('')}</div>
       </fieldset>
     </div>
-    <p class="video-note">Clean by default: all overlays are off. Buttons, settings, and dialogs are never recorded. Choose a different ratio or overlays after recording without changing the captured physics.</p>
+    <p class="video-note">Adjust the ratio, zoom, and overlays even after recording. The preview shows the export framing.</p>
     <div class="video-status" id="recording-status" role="status">${recording ? 'Recording your flask...' : recordedRun ? `${recordedRun.duration.toFixed(1)} seconds captured. Scene, effects, and sounds use the setup from the recording.` : 'Start recording from the current flask, or reset the flask first for a fresh run.'}</div>
     <div class="video-error" id="video-error" role="alert" ${videoError ? '' : 'hidden'}>${escape(videoError)}</div>
     <div id="video-render-status" role="status">${videoRender ? 'Rendering video...' : ''}</div>
@@ -548,13 +579,21 @@ function renderVideoDialog() {
 
 async function updateVideoPreview() {
   const canvas = element<HTMLCanvasElement>('#video-preview');
+  const zoom = element<HTMLInputElement>('#video-flask-zoom');
+  const zoomValue = element<HTMLOutputElement>('#video-flask-zoom-output');
+  const settings = config.video;
   const sceneConfig = recordedRun?.config ?? config;
   const frame = recordedRun ? recordedRun.frames[Math.floor(recordedRun.frames.length / 2)]! : simulation.snapshot();
+  const events = recordedRun?.events ?? renderer.recentEffects();
   const images = await loadImages(sceneConfig);
   if (!canvas.isConnected) return;
-  const preview = new Renderer(canvas, images, videoDimensions(config.video));
-  preview.drawFrame(frame, sceneConfig, recordedRun?.events ?? renderer.recentEffects(), config.video.overlays);
-  preview.destroy();
+  const preview = new Renderer(canvas, images, videoDimensions(settings));
+  const draw = () => {
+    zoomValue.value = `${zoom.value}%`;
+    preview.drawFrame(frame, sceneConfig, events, settings.overlays, zoom.valueAsNumber);
+  };
+  zoom.addEventListener('input', draw);
+  draw();
 }
 
 function startRecording() {
@@ -564,6 +603,7 @@ function startRecording() {
   videoError = '';
   recordedRun = undefined;
   renderJob = undefined;
+  renderAfterCapture = false;
   recording = new RunRecorder(simulation, config.video.duration, renderer.recentEffects());
   captureJob = { id: crypto.randomUUID(), kind: 'capture', state: 'recording', progress: 0, phase: 'Capturing simulation time' };
   simulation.running = true;
@@ -582,9 +622,12 @@ function finishRecording() {
   refreshControls();
   renderVideoDialog();
   const dialog = element<HTMLDialogElement>('#video-dialog');
-  if (!automationMode && !dialog.open) dialog.showModal();
+  const autoRender = renderAfterCapture;
+  renderAfterCapture = false;
+  if ((autoRender || !automationMode) && !dialog.open) dialog.showModal();
   refreshAutomation();
-  notify('Recording ready. Choose your framing and render the video.');
+  if (autoRender) void renderRecordedVideo().catch(report);
+  else notify('Recording ready. Choose your framing and render the video.');
 }
 
 async function renderRecordedVideo() {
@@ -659,6 +702,7 @@ function wireVideoEvents() {
           case 'resolution': next.video.resolution = Number(target.value) as 720 | 1080; break;
           case 'customWidth': next.video.customWidth = Number(target.value); break;
           case 'customHeight': next.video.customHeight = Number(target.value); break;
+          case 'flaskZoom': next.video.flaskZoom = Number(target.value); break;
           case 'fps': next.video.fps = Number(target.value) as 30 | 60; break;
           case 'duration': next.video.duration = Number(target.value); break;
           case 'format': next.video.format = target.value as Config['video']['format']; break;
@@ -787,14 +831,20 @@ function agentState(includeItems = false) {
 function capabilities() {
   return {
     ...COMMAND_GUIDE,
+    projectImport: {
+      button: '#agent-import-project',
+      guide: new URL(`${import.meta.env.BASE_URL}llms.txt`, location.href).href,
+      formats: ['drop-lab-project v1 JSON', 'Drop Lab setup JSON', 'ZIP containing drop-lab-project.json'],
+    },
     limits: {
-      commandBytes: 256 * 1024, assetBytes: MAX_ASSET_BYTES, setupBytes: MAX_CONFIG_BYTES,
+      commandBytes: MAX_COMMAND_BYTES, assetBytes: MAX_ASSET_BYTES, setupBytes: MAX_CONFIG_BYTES,
+      projectZipBytes: MAX_PROJECT_ZIP_BYTES,
       audioSeconds: 10, capturedRunBytes: MAX_RUN_BYTES, capturedRunEvents: MAX_RUN_EVENTS,
       intervalMs: [250, 5000], gravity: [0.2, 2], bounce: [0.05, 0.95], wallBounce: [0, 0.95],
       weightMultiplier: [1, 3], mergeLofi: [0, 1], levels: [2, 10], radius: [10, 60], spriteScale: [1, 2.5],
       mergeEffect: { styles: ['burst', 'ring', 'confetti', 'none'], duration: [0.2, 2], intensity: [0.25, 2] },
       recordingSeconds: [1, 60], stopAfterSeconds: 0.5, maxBodies: 160,
-      video: { fps: [30, 60], resolution: [720, 1080], aspectRatio: ['9:16', '16:9', '1:1', '4:3', '3:4', 'custom'], customEvenDimensions: [240, 1920], format: ['mp4', 'webm'], quality: ['medium', 'high'] },
+      video: { fps: [30, 60], resolution: [720, 1080], aspectRatio: ['9:16', '16:9', '1:1', '4:3', '3:4', 'custom'], customEvenDimensions: [240, 1920], flaskZoom: [0, 100], format: ['mp4', 'webm'], quality: ['medium', 'high'] },
     },
     media: {
       secureContext: window.isSecureContext, videoEncoderPresent: 'VideoEncoder' in window,
@@ -809,6 +859,57 @@ function capabilities() {
       { op: 'get_job_status' },
     ],
   };
+}
+
+function wireProjectImport() {
+  const dialog = element<HTMLDialogElement>('#project-dialog');
+  const form = element<HTMLFormElement>('#project-form');
+  const fields = element<HTMLFieldSetElement>('#project-fields');
+  const close = element<HTMLButtonElement>('#project-close');
+  const status = element('#project-status');
+  const open = () => dialog.showModal();
+  element('#import').addEventListener('click', open);
+  element('#agent-import-project').addEventListener('click', open);
+  close.addEventListener('click', () => dialog.close());
+  dialog.addEventListener('cancel', event => { if (fields.disabled) event.preventDefault(); });
+  form.addEventListener('submit', event => {
+    event.preventDefault();
+    if (fields.disabled) return;
+    const file = element<HTMLInputElement>('#config-file').files?.[0];
+    const pasted = element<HTMLTextAreaElement>('#project-json').value;
+    const files = [...(element<HTMLInputElement>('#project-assets').files ?? [])];
+    const allowRemote = element<HTMLInputElement>('#project-remote').checked;
+    const makeVideo = event.submitter?.id === 'project-record';
+    status.setAttribute('role', 'status');
+    status.textContent = 'Reading and validating your project…';
+    fields.disabled = close.disabled = true;
+    void (async () => {
+      if (file && pasted.trim()) throw new Error('Choose a project file or paste JSON. Clear one to continue.');
+      if (!file && !pasted.trim()) throw new Error('Choose a project file or paste JSON.');
+      ensureAvailable();
+      const previous = config;
+      const next = await readProject(file ?? pasted, { files, allowRemote });
+      await validateAudioAssets(next, previous);
+      const resetsFlask = makeVideo || changesLevels(next);
+      await commit(next, 'Project imported.', previous);
+      if (next.soundEnabled) void audio.unlock().catch(report);
+      if (makeVideo) {
+        reset();
+        startRecording();
+        renderAfterCapture = true;
+        notify('Recording your project. Keep this tab active. Rendering starts when capture finishes.');
+      }
+      showAgentResult({ ok: true, revision, data: { importedProject: true, resetsFlask, saved, config: configView(), jobs: jobSnapshots() } });
+      form.reset();
+      status.textContent = '';
+      dialog.close();
+    })().catch(error => {
+      status.setAttribute('role', 'alert');
+      status.textContent = error instanceof Error ? error.message : String(error);
+      agentFailure(error);
+    }).finally(() => { fields.disabled = close.disabled = false; });
+  });
+  if (new URLSearchParams(location.search).get('project') === '1') open();
 }
 
 function readAgentCommand(command: ReadCommand): unknown {
@@ -1084,22 +1185,6 @@ function wireEvents() {
     setTimeout(() => URL.revokeObjectURL(url), 1000);
     notify('Setup exported, including your images and sounds.');
   });
-  element('#import').addEventListener('click', () => element<HTMLInputElement>('#config-file').click());
-  element('#config-file').addEventListener('change', event => {
-    const input = event.target as HTMLInputElement;
-    const file = input.files?.[0];
-    if (!file) return;
-    void (async () => {
-      const previousConfig = config;
-      if (file.size > MAX_CONFIG_BYTES) throw new Error('Configurations must be smaller than 15 MB.');
-      const next = validateConfig(JSON.parse(await file.text()));
-      if (next.soundEnabled) await audio.unlock();
-      for (const sound of Object.values(next.sounds)) {
-        if (sound.source) await audio.validateSource(sound.source);
-      }
-      await commit(next, 'Your setup is ready. Let the good things drop.', previousConfig);
-    })().catch(report).finally(() => { input.value = ''; });
-  });
   document.addEventListener('keydown', event => {
     if (event.target instanceof Element && event.target.closest('input, select, textarea, button, summary, [contenteditable], dialog')) return;
     if (event.repeat || event.ctrlKey || event.metaKey || event.altKey) return;
@@ -1140,6 +1225,7 @@ async function start() {
   wireEvents();
   wireVideoEvents();
   wireAutomation();
+  wireProjectImport();
   if (loadError) report(loadError);
   if (config.soundEnabled) {
     document.addEventListener('pointerdown', () => { void audio.unlock().catch(report); }, { once: true });

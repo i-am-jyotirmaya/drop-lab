@@ -29,13 +29,21 @@ npm run preview
 - **Items**: configure 2-10 ordered levels, names, images, circle radii (10-60 world pixels), and sprite scale (1-2.5). Item edits clear the flask so existing bodies cannot use stale definitions.
 - **Sounds**: independently configure entry, wall impact, non-merging item impact, merge, and blocked-flask sounds. Choose built-in synthesized effects, silence, or uploaded audio. Each accepted cue stops the previous cue in its own category, including delayed notes and bass tails; different categories can still play together. **Merge priority**: lower-level merge cues are ignored (not queued) while a higher-level merge is playing. Equal-level cues can replace each other; a higher-level cue immediately replaces a lower-level cue, even within the usual cooldown. Priority lasts through the entire sound, including slowed uploads and bass tails, and also protects higher-level uploads waiting to decode. Other categories have no level priority. These rules apply to synthesized sounds, uploads, previews, and exported audio. Rapid equal-level/non-merge events retain their existing per-category cooldowns; ignored events do not interrupt playback or delay later cues. Sound is off initially and requires a browser interaction to start. **Merge lo-fi depth** controls level-dependent pitch reduction, slower playback/envelopes, low-pass filtering, bass emphasis, and a sub-bass layer. Preview any evolved level. This applies to built-in and uploaded merge cues.
 - **Save video**: record the current simulation, render it with Remotion, then download the video. See the workflow below.
-- **Import / Export**: portable versioned JSON, including embedded images and audio. Settings also persist in browser local storage; storage failures are shown explicitly. The live simulation is not saved.
+- **Import / Export** allows you to exchange setup JSON with embedded images and audio. Import also accepts pasted projects and ZIPs with separate media files. Settings persist locally and storage failures are shown explicitly. The live simulation is kept in memory.
 
-## Browser agents and ChatGPT
+## ChatGPT and other chat assistants
 
-Drop Lab can remain a **static frontend**. ChatGPT Work's cloud browser (or another browser-controlling assistant) can operate the visible interface. Ordinary text chat cannot control it just by receiving a URL. No MCP server, backend, OpenAI SDK, or AI API key is required.
+Give your assistant the [project format](public/llms.txt) and ask for your scene as a Drop Lab project. An assistant that can return downloadable files can package the manifest, sprites, and sounds together in a ZIP. A text-only assistant can return JSON for you to paste.
 
-Open **Automation** above the flask, or visit `https://your-hosted-site/?agent=1`. This only opens the panel; it does not execute commands. The panel includes a command guide, a JSON input, structured responses, live state, upload controls, and download links. It does not expose an arbitrary JavaScript interpreter.
+1. Open **Import** in the toolbar, **Import from chat** in Automation, or add `?project=1` to the app URL.
+2. Choose the ZIP or JSON file, or paste JSON. For references to individual filenames, select the matching media files together. HTTPS media links require opt-in and direct, cross-origin-enabled responses.
+3. Choose **Apply setup** to load the project, or **Apply, record & render** to start a fresh take and render it automatically. Keep the tab active during capture and use **Download video** when it finishes.
+
+On the hosted app, assistants can read the same guide at [llms.txt](https://i-am-jyotirmaya.github.io/drop-lab/llms.txt). The project and render run in your browser with no account, backend, MCP server, or AI API key.
+
+### Automating the browser directly
+
+ChatGPT Work's cloud browser and other browser-controlling assistants can also operate the controls or use the live command panel. Open **Automation** above the flask or use `?agent=1`. Opening the panel displays the command guide, state, file controls, and downloads.
 
 The cloud browser has its **own** flask, settings, files, and storage. It does not inherit your local browser's uploads or active run. Supply files through the browser's supported upload workflow or take over the browser if necessary. Setup JSON transfers settings/assets; captured-run JSON transfers the actual take. Read [OpenAI's cloud browser guidance](https://help.openai.com/en/articles/20001280-using-cloud-browser-in-chatgpt) for account availability, permissions, and restrictions.
 
@@ -87,7 +95,7 @@ Use the returned revision for subsequent mutations, rather than assuming it is s
 
 The last 50 accepted mutation IDs are remembered **in the current page session**. Retrying an identical request returns its original result without repeating it; changing its arguments requires a new ID. Refreshing the page starts a new session and clears this history. If a command failed because it was too early or the settings changed, read state and submit a new request. Status reads are not mutations.
 
-Errors such as `STALE_REVISION`, `RESET_REQUIRED`, `BUSY`, `PAUSED`, `NECK_BLOCKED`, and `NOT_READY` are explicit. File controls retain the existing asynchronous-upload conflict checks. No asset path or remote URL is accepted. Commands are limited to 256 KiB; use file controls for media and recordings.
+Errors such as `STALE_REVISION`, `RESET_REQUIRED`, `BUSY`, `PAUSED`, `NECK_BLOCKED`, and `NOT_READY` are explicit. Live commands are limited to 256 KiB. Use **Import from chat** for project JSON or a ZIP and the captured-run controls for recordings.
 
 ### Recording, downloads, and fallback
 
@@ -132,7 +140,7 @@ Images: PNG, JPEG, WebP, GIF, or SVG up to 2 MB each. Audio: browser-decodable M
 1. Open **Save video**. Choose a recording duration of 1-60 seconds. The default is 15 seconds, 720 x 1280 portrait, 30 FPS, high-quality MP4, with action audio and **all overlays off**.
 2. Click **Start recording**. It captures the actual current flask, not a new randomized replay. Reset first if you want an empty-flask opening. Manual drops are included. Setup changes and resets are locked during capture; pauses and inactive-tab time do not advance the recording.
 3. Capture finishes automatically, or reopen **Save video** and choose **Stop recording** after at least half a second.
-4. Adjust framing and overlays, then click **Render video**. The live simulation pauses during encoding and resumes its previous state afterwards. Rendering can be cancelled without losing the take.
+4. Adjust **Flask zoom**, framing, and overlays, then click **Render video**. The zoom runs from the original wide view to a tight fit with a small margin around the flask. The live simulation pauses during encoding and resumes its previous state afterwards. Rendering can be cancelled without losing the take.
 5. Click **Download video**. The recording and rendered download remain in memory until replaced or the page is refreshed; they are not part of the settings JSON.
 
 Ratios: 9:16, 16:9, 1:1, 4:3, 3:4, or custom even dimensions from 240-1920 pixels. Presets offer 720p/1080p short-edge resolution. Output supports 30 or 60 FPS and MP4 (H.264/AAC) or WebM (VP8/Opus). The flask is fitted without cropping or stretching.
@@ -159,6 +167,7 @@ Older version-1 setup files are migrated with defaults for video/effects/lo-fi s
 - [Styles](src/style.css): responsive layout and reduced-motion support.
 - [Recording](src/recording.ts): immutable run capture, frame-rate mapping, and validated portable takes.
 - [Automation](src/agent.ts): typed command validation, configuration patches, revisions, and bounded request deduplication.
+- [Project import](src/project.ts) resolves manifest assets and validates portable chat projects.
 - [Video](src/video.tsx): client-side Remotion composition, codec checks, and video export.
 - [Merge visuals](src/effects.ts): deterministic configurable effect geometry.
 - [Sound design](src/sound-design.ts): shared live/offline synthesis, varispeed, filtering, and WAV output.
