@@ -71,7 +71,9 @@ function canonical(value: unknown, depth = 0): string {
 }
 
 export function parseCommand(json: string): AgentCommand {
-  if (new TextEncoder().encode(json).byteLength > MAX_COMMAND_BYTES) throw new CommandError('INVALID_COMMAND', 'Commands must be at most 256 KiB. Use the file controls for assets and takes.');
+  if (json.length > MAX_COMMAND_BYTES || new TextEncoder().encode(json).byteLength > MAX_COMMAND_BYTES) {
+    throw new CommandError('INVALID_COMMAND', 'Commands must be at most 256 KiB. Use Import from chat for project JSON, embedded media, and ZIP files.');
+  }
   let value: unknown;
   try { value = JSON.parse(json); }
   catch { throw new CommandError('INVALID_COMMAND', 'Enter valid JSON.'); }
@@ -201,5 +203,5 @@ export const COMMAND_GUIDE = {
   },
   protocol: 'Mutations require a unique id and expectedRevision from get_state. Last 50 accepted IDs are cached in this page session. Same-ID retries return the original response; new arguments need a new ID.',
   levels: 'dropLevel and item.level are zero-based. Prefer stable level IDs for asset targets.',
-  files: 'Use labeled file controls. Assets are not paths or URLs. Captured runs are separate from setup JSON.',
+  files: 'Use Import from chat for project JSON, exported setups, and ZIPs. Project manifests can use embedded media, attached files, or opt-in HTTPS downloads. Individual upload commands use browser file controls. Captured runs have a separate import control.',
 };

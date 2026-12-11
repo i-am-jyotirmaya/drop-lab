@@ -240,6 +240,18 @@ dialog { border: 1px solid #e8deee; border-radius: 18px; padding: 30px; width: m
 dialog::backdrop { background: #37244355; backdrop-filter: blur(3px); }
 .dialog-heading { display: flex; align-items: center; gap: 15px; }
 .dialog-heading h2 { font-size: 20px; font-weight: 600; color: #665070; }
+#project-dialog { max-height: calc(100dvh - 40px); }
+#project-dialog .dialog-heading { justify-content: space-between; }
+#project-dialog .dialog-heading h2 { margin: 0; }
+#project-form { display: block; margin-top: 14px; }
+#project-fields { min-width: 0; margin: 0; border: 0; padding: 0; }
+#project-fields details { margin: 12px 0; }
+#project-fields summary { cursor: pointer; font-size: 13px; }
+#project-fields label:not(.video-check) { display: block; margin: 8px 0 4px; font-size: 12px; font-weight: 600; }
+#project-fields input[type="file"], #project-json { display: block; width: 100%; padding: 8px; border: 1px solid var(--border); border-radius: 8px; color: inherit; background: #faf8fd; }
+#project-json { resize: vertical; font: 13px ui-monospace, monospace; }
+#project-status:empty { display: none; }
+#project-status[role="alert"] { color: #a05266; overflow-wrap: anywhere; }
 dialog p { font-size: 12px; line-height: 1.9; }
 .dialog-tip { background: #f9f6fc; padding: 10px; border-radius: 8px; }
 dialog form { margin-top: 20px; display: flex; justify-content: flex-end; }

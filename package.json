@@ -12,6 +12,7 @@
   "dependencies": {
     "@remotion/media": "4.0.549",
     "@remotion/web-renderer": "4.0.549",
+    "fflate": "0.8.4",
     "matter-js": "^0.20.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
